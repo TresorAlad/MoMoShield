@@ -2,9 +2,9 @@ from __future__ import annotations
 
 import json
 import os
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterable
 
 from momoshield.batch.consolidation import deduplicate_transactions, reconcile_counts
 from momoshield.transforms.clean_transaction import PipelineStep, clean_batch
@@ -137,6 +137,51 @@ def upsert_staging_postgres(
                     ),
                 )
         conn.commit()
+
+
+def discover_transaction_days(bronze_dir: Path | str | None = None) -> list[str]:
+    """Jours pour lesquels un fichier bronze transactions_* existe (non vide)."""
+    root = Path(bronze_dir or os.getenv("BRONZE_DIR", "/data/bronze"))
+    days: list[str] = []
+    if not root.is_dir():
+        return days
+    for path in root.glob("transactions_*.ndjson"):
+        if path.stat().st_size == 0:
+            continue
+        day = path.stem.removeprefix("transactions_")
+        days.append(day)
+    return sorted(set(days))
+
+
+def consolidate_days(days: Iterable[str]) -> list[dict[str, Any]]:
+    return [consolidate_day(day) for day in days]
+
+
+def consolidate_for_run(logical_day: str | None = None) -> dict[str, Any]:
+    """Batch planifié : jour logique Airflow + jour civil « aujourd'hui »."""
+    logical = logical_day or date.today().isoformat()
+    today = date.today().isoformat()
+    days: list[str] = []
+    for d in (logical, today):
+        if d not in days:
+            days.append(d)
+    results = consolidate_days(days)
+    return {"days": days, "results": results}
+
+
+def consolidate_range(start_date: str, end_date: str) -> dict[str, Any]:
+    """Backfill inclusif entre deux dates ISO."""
+    start = date.fromisoformat(start_date)
+    end = date.fromisoformat(end_date)
+    if end < start:
+        start, end = end, start
+    days: list[str] = []
+    current = start
+    while current <= end:
+        days.append(current.isoformat())
+        current += timedelta(days=1)
+    results = consolidate_days(days)
+    return {"start_date": start.isoformat(), "end_date": end.isoformat(), "results": results}
 
 
 def consolidate_day(day: str | None = None) -> dict[str, Any]:

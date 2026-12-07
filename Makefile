@@ -1,4 +1,4 @@
-.PHONY: up up-infra up-apps down ci ci-full lint-fix test-integration download-paysim download-momtsim ingest-paysim-zip ingest-momtsim-zip import-references import-all sources-status apply-staging-schema paysim-replay producer-hybrid bootstrap bootstrap-stop streamlit up-airflow
+.PHONY: up up-infra up-apps down ci ci-full lint-fix test-integration download-paysim download-momtsim ingest-paysim-zip ingest-momtsim-zip import-references import-all sources-status apply-staging-schema paysim-replay producer-hybrid bootstrap bootstrap-stop streamlit up-airflow consolidate-today consolidate-bronze
 
 PYTHON ?= .venv/bin/python
 KAFKA_BOOTSTRAP ?= localhost:9092
@@ -15,6 +15,17 @@ bootstrap-stop:
 streamlit:
 	chmod +x scripts/run_streamlit.sh
 	./scripts/run_streamlit.sh
+
+BRONZE_DIR ?= $(CURDIR)/data/bronze
+DATABASE_URL ?= postgresql://momoshield:momoshield_dev@localhost:15432/momoshield
+
+consolidate-today:
+	PYTHONPATH=. BRONZE_DIR="$(BRONZE_DIR)" DATABASE_URL="$(DATABASE_URL)" \
+		$(PYTHON) -c "from momoshield.batch.bronze_loader import consolidate_for_run; import json; print(json.dumps(consolidate_for_run(), indent=2, default=str))"
+
+consolidate-bronze:
+	PYTHONPATH=. BRONZE_DIR="$(BRONZE_DIR)" DATABASE_URL="$(DATABASE_URL)" \
+		$(PYTHON) -c "from momoshield.batch.bronze_loader import consolidate_days, discover_transaction_days; from datetime import date; import json; days=sorted(set(discover_transaction_days()) | {date.today().isoformat()}); print(json.dumps(consolidate_days(days), indent=2, default=str))"
 
 up-airflow:
 	docker compose --profile infra --profile full up -d --build \

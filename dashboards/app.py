@@ -4,10 +4,17 @@ import pandas as pd
 import streamlit as st
 
 from dashboards.lib import data
-from dashboards.lib.components import kpi_strip, page_header, section_title
-from dashboards.lib.style import apply_plotly, inject_theme
+from dashboards.lib.components import (
+    glossary_block,
+    kpi_strip,
+    page_header,
+    section_title,
+)
+from dashboards.lib.style import apply_plotly, inject_theme, show_plotly
 from dashboards.lib.charts import (
     chart_completude_jour,
+    chart_matrix_heatmap,
+    chart_montant_score_density,
     chart_volume_fraude_jour,
     chart_volume_heure,
 )
@@ -17,7 +24,6 @@ from dashboards.lib.sidebar import render_sidebar
 try:
     import plotly.express as px
     import plotly.graph_objects as go
-    from plotly.subplots import make_subplots
 except ImportError:
     st.error("Dépendances graphiques manquantes. Relancez `make bootstrap`.")
     st.stop()
@@ -37,6 +43,10 @@ with st.sidebar:
 @st.cache_data(ttl=45, show_spinner=False)
 def load_kpis():
     return data.kpi_summary()
+
+
+def render_global_context() -> None:
+    glossary_block()
 
 
 def empty_state():
@@ -65,6 +75,7 @@ if not data.has_data():
     st.stop()
 
 kpis = load_kpis()
+render_global_context()
 
 if page == "Vue d'ensemble":
     page_header(
@@ -78,14 +89,14 @@ if page == "Vue d'ensemble":
             {"label": "Transactions", "value": fmt_int(kpis["nb_transactions"])},
             {"label": "Montant total", "value": fmt_fcfa(kpis["montant_total"])},
             {
-                "label": "Alertes",
+                "label": "Alertes (règles)",
                 "value": fmt_int(kpis["nb_alertes"]),
-                "hint": f"{kpis['taux_alerte_pct']:.1f} % des opérations",
+                "hint": f"Part des op. avec alerte : {kpis['taux_alerte_pct']:.1f} %",
             },
             {
                 "label": "Fraude référence",
                 "value": fmt_int(kpis["nb_fraude_label"]),
-                "hint": f"{kpis['taux_fraude_pct']:.2f} % du flux",
+                "hint": f"Part du flux (label source) : {kpis['taux_fraude_pct']:.2f} %",
             },
             {"label": "Villes couvertes", "value": fmt_int(kpis["nb_villes"]), "hint": fraicheur_hint},
         ]
@@ -95,52 +106,47 @@ if page == "Vue d'ensemble":
     if not carte.empty:
         show_carte_togo(
             carte,
-            title="Carte du Togo : opérations et alertes par ville",
-            color_col="nb_alertes",
-            color_label="Alertes",
+            title="Carte du Togo",
+            default_metric="taux_alerte_pct",
+            widget_key="overview",
         )
 
     vol_h = data.volume_par_heure()
     if not vol_h.empty:
-        st.plotly_chart(
-            chart_volume_heure(
-                vol_h,
-                title="Activité par heure : volume et fraude référence",
-            ),
-            use_container_width=True,
-        )
+        show_plotly(chart_volume_heure(vol_h, title="Activité par heure (UTC)"))
 
     op = data.par_operateur()
     if not op.empty:
-        fig = make_subplots(
-            rows=1,
-            cols=2,
-            specs=[[{"type": "domain"}, {"type": "xy"}]],
-            subplot_titles=("Part du volume par opérateur", "Montant moyen par opérateur"),
+        op = op.sort_values("nb_transactions", ascending=True)
+        fig = apply_plotly(
+            px.bar(
+                op,
+                x="nb_transactions",
+                y="operateur",
+                orientation="h",
+                title="Volume par opérateur",
+                labels={"nb_transactions": "Opérations", "operateur": "Opérateur"},
+                text="nb_transactions",
+                color_discrete_sequence=["#334155"],
+            )
         )
-        fig.add_trace(
-            go.Pie(
-                labels=op["operateur"],
-                values=op["nb_transactions"],
-                hole=0.45,
-                marker=dict(colors=px.colors.qualitative.Set2),
-            ),
-            row=1,
-            col=1,
+        fig.update_traces(textposition="outside")
+        show_plotly(fig)
+        op2 = op.sort_values("montant_moyen", ascending=True)
+        fig2 = apply_plotly(
+            px.bar(
+                op2,
+                x="montant_moyen",
+                y="operateur",
+                orientation="h",
+                title="Montant moyen par opérateur (FCFA)",
+                labels={"montant_moyen": "FCFA", "operateur": "Opérateur"},
+                text=[f"{v:,.0f}".replace(",", " ") for v in op2["montant_moyen"]],
+                color_discrete_sequence=["#0d9488"],
+            )
         )
-        fig.add_trace(
-            go.Bar(
-                x=op["operateur"],
-                y=op["montant_moyen"],
-                marker_color="#0d9488",
-                name="Moyenne",
-            ),
-            row=1,
-            col=2,
-        )
-        fig.update_layout(showlegend=False, height=380)
-        apply_plotly(fig)
-        st.plotly_chart(fig, use_container_width=True)
+        fig2.update_traces(textposition="outside")
+        show_plotly(fig2)
 
 elif page == "Alertes & scores":
     page_header(
@@ -162,13 +168,27 @@ elif page == "Alertes & scores":
                     regles,
                     x="regle",
                     y="nb_alertes",
-                    title="Volume d'alertes par règle",
-                    labels={"regle": "Règle", "nb_alertes": "Nombre d'alertes"},
-                    color="score_moyen",
-                    color_continuous_scale="Tealrose",
+                    title="Nombre d'alertes par règle (R1–R6)",
+                    labels={"regle": "Règle", "nb_alertes": "Alertes"},
+                    text="nb_alertes",
+                    color_discrete_sequence=["#334155"],
                 )
             )
-            st.plotly_chart(fig, use_container_width=True)
+            fig.update_traces(textposition="outside")
+            show_plotly(fig)
+            fig_s = apply_plotly(
+                px.bar(
+                    regles,
+                    x="regle",
+                    y="score_moyen",
+                    title="Score moyen par règle (échelle propre à chaque règle)",
+                    labels={"regle": "Règle", "score_moyen": "Score moyen"},
+                    text=[f"{v:.2f}" for v in regles["score_moyen"]],
+                    color_discrete_sequence=["#0d9488"],
+                )
+            )
+            fig_s.update_traces(textposition="outside")
+            show_plotly(fig_s)
         with col2:
             if not scores.empty:
                 fig = apply_plotly(
@@ -185,35 +205,27 @@ elif page == "Alertes & scores":
                         labels={"score": "Score", "regle": "Règle"},
                     )
                 )
-                st.plotly_chart(fig, use_container_width=True)
+                show_plotly(fig)
 
         if not croise.empty:
             pivot = croise.pivot(index="regle", columns="operateur", values="nb_alertes").fillna(0)
-            fig = apply_plotly(
-                px.imshow(
+            show_plotly(
+                chart_matrix_heatmap(
                     pivot,
-                    title="Carte de chaleur : alertes (règle × opérateur)",
-                    labels=dict(color="Alertes"),
-                    color_continuous_scale="YlOrRd",
-                    aspect="auto",
+                    "Alertes par règle et opérateur (nombre dans chaque case)",
+                    xlab="Opérateur",
+                    ylab="Règle",
+                    z_label="Alertes",
                 )
             )
-            st.plotly_chart(fig, use_container_width=True)
 
         if not scores.empty and len(scores) > 5:
-            fig = apply_plotly(
-                px.density_heatmap(
+            show_plotly(
+                chart_montant_score_density(
                     scores,
-                    x="amount_fcfa",
-                    y="score",
-                    nbinsx=35,
-                    nbinsy=35,
-                    title="Densité montant × score (zones à risque)",
-                    labels={"amount_fcfa": "Montant (FCFA)", "score": "Score"},
-                    color_continuous_scale="Magma",
+                    "Répartition montant × score (plus c’est sombre, plus il y a d’alertes)",
                 )
             )
-            st.plotly_chart(fig, use_container_width=True)
 
         section_title("Comptes les plus sollicités par les règles")
         risque = data.comptes_a_risque(20)
@@ -235,7 +247,7 @@ elif page == "Alertes & scores":
                     color_continuous_scale="Turbo",
                 )
             )
-            st.plotly_chart(fig, use_container_width=True)
+            show_plotly(fig)
 
         recent = data.alerts().head(50)
         st.dataframe(
@@ -265,15 +277,15 @@ elif page == "Comportement des flux":
     if not carte.empty:
         show_carte_togo(
             carte,
-            title="Répartition nationale : alertes par ville",
-            color_col="nb_alertes",
-            color_label="Alertes",
+            title="Géographie — taux d'alerte",
+            default_metric="taux_alerte_pct",
+            widget_key="flux_alerte",
         )
         show_carte_togo(
             carte,
-            title="Répartition nationale : fraude référence par ville",
-            color_col="nb_fraude",
-            color_label="Fraude référence",
+            title="Géographie — fraude référence",
+            default_metric="taux_fraude_ref_pct",
+            widget_key="flux_fraude",
         )
 
     col1, col2 = st.columns(2)
@@ -293,7 +305,7 @@ elif page == "Comportement des flux":
                     marginal="violin",
                 )
             )
-            st.plotly_chart(fig, use_container_width=True)
+            show_plotly(fig)
     with col2:
         if not types_df.empty:
             fig = apply_plotly(
@@ -308,7 +320,7 @@ elif page == "Comportement des flux":
                 )
             )
             fig.update_layout(showlegend=False)
-            st.plotly_chart(fig, use_container_width=True)
+            show_plotly(fig)
 
     if not villes.empty:
         villes = villes.sort_values("nb_transactions", ascending=True).tail(15)
@@ -324,22 +336,27 @@ elif page == "Comportement des flux":
                 color_continuous_scale="Reds",
             )
         )
-        st.plotly_chart(fig, use_container_width=True)
+        show_plotly(fig)
 
     if not heat.empty:
         pivot_geo = heat.pivot(index="ville", columns="operateur", values="nb").fillna(0)
         top_villes = heat.groupby("ville")["nb"].sum().nlargest(12).index
         pivot_geo = pivot_geo.loc[pivot_geo.index.intersection(top_villes)]
-        fig = apply_plotly(
-            px.imshow(
+        show_plotly(
+            chart_matrix_heatmap(
                 pivot_geo,
-                title="Intensité d'activité ville × opérateur",
-                color_continuous_scale="Teal",
-                aspect="auto",
-                labels=dict(color="Opérations"),
+                "Volume par ville et opérateur (12 villes les plus actives)",
+                xlab="Opérateur",
+                ylab="Ville",
+                z_label="Opérations",
+                colorscale=[
+                    [0.0, "#f0fdfa"],
+                    [0.3, "#5eead4"],
+                    [0.65, "#0d9488"],
+                    [1.0, "#134e4a"],
+                ],
             )
         )
-        st.plotly_chart(fig, use_container_width=True)
 
     if not mart.empty:
         section_title("Synthèse par dimensions")
@@ -358,7 +375,7 @@ elif page == "Comportement des flux":
                 title="Évolution du volume (mart consolidé)",
             )
         )
-        st.plotly_chart(fig, use_container_width=True)
+        show_plotly(fig)
         vcol = next((c for c in mart.columns if "ville" in c.lower()), None)
         if vcol and count_col in mart.columns:
             top = mart.groupby(vcol)[count_col].sum().nlargest(10).reset_index()
@@ -370,7 +387,7 @@ elif page == "Comportement des flux":
                     title="Poids des villes dans le volume (treemap)",
                 )
             )
-            st.plotly_chart(fig, use_container_width=True)
+            show_plotly(fig)
 
 elif page == "Qualité & supervision":
     page_header(
@@ -384,9 +401,21 @@ elif page == "Qualité & supervision":
     fraicheur_txt = f"{fraicheur:.1f} h" if fraicheur is not None else "n/d"
     kpi_strip(
         [
-            {"label": "Fraîcheur", "value": fraicheur_txt, "hint": "Objectif : moins de 24 h"},
-            {"label": "Taux d'alerte", "value": f"{kpis['taux_alerte_pct']:.2f} %"},
-            {"label": "Fraude référence", "value": f"{kpis['taux_fraude_pct']:.2f} %"},
+            {
+                "label": "Fraîcheur des données",
+                "value": fraicheur_txt,
+                "hint": "Délai depuis la dernière opération · objectif < 24 h",
+            },
+            {
+                "label": "Taux d'alerte",
+                "value": f"{kpis['taux_alerte_pct']:.2f} %",
+                "hint": "Opérations avec ≥ 1 alerte moteur",
+            },
+            {
+                "label": "Taux fraude réf.",
+                "value": f"{kpis['taux_fraude_pct']:.2f} %",
+                "hint": "Part du flux avec is_fraud_label",
+            },
         ]
     )
 
@@ -394,27 +423,22 @@ elif page == "Qualité & supervision":
         st.caption(
             "Une seule journée agrégée en base : le détail horaire ci-dessous complète la lecture."
         )
-        st.plotly_chart(
-            chart_volume_heure(vol_h, title="Détail horaire : opérations et fraude"),
-            use_container_width=True,
-        )
+        show_plotly(chart_volume_heure(vol_h, title="Détail horaire : opérations et fraude"))
 
     if not evol.empty:
         col_a, col_b = st.columns(2)
         with col_a:
-            st.plotly_chart(
+            show_plotly(
                 chart_volume_fraude_jour(
                     evol, title="Volume quotidien : opérations et fraude référence"
-                ),
-                use_container_width=True,
+                )
             )
         with col_b:
-            st.plotly_chart(
+            show_plotly(
                 chart_completude_jour(
                     evol,
                     title="Part des opérations sans destinataire (complétude)",
-                ),
-                use_container_width=True,
+                )
             )
 
         fig = go.Figure()
@@ -422,21 +446,25 @@ elif page == "Qualité & supervision":
             go.Indicator(
                 mode="gauge+number",
                 value=float(kpis["taux_alerte_pct"]),
-                title={"text": "Couverture détection (% op. avec alerte)"},
+                title={"text": "Part des opérations avec au moins une alerte"},
+                number={"suffix": " %"},
                 gauge={
-                    "axis": {"range": [0, 50]},
+                    "axis": {"range": [0, max(50, kpis["taux_alerte_pct"] * 1.1)]},
                     "bar": {"color": "#0d9488"},
                     "steps": [
                         {"range": [0, 5], "color": "#ecfdf5"},
                         {"range": [5, 20], "color": "#fef3c7"},
-                        {"range": [20, 50], "color": "#fee2e2"},
+                        {"range": [20, 100], "color": "#fee2e2"},
                     ],
                 },
             )
         )
-        fig.update_layout(height=320)
+        fig.update_layout(height=320, font=dict(color="#0f172a", size=13))
         apply_plotly(fig)
-        st.plotly_chart(fig, use_container_width=True)
+        show_plotly(fig)
+        st.caption(
+            "Ce n’est pas le rappel (« recall ») du détecteur : voir la section performance ci-dessous."
+        )
 
     tx = data.transactions()
     if "note_transformation" in tx.columns:
@@ -449,6 +477,55 @@ elif page == "Qualité & supervision":
                     "hint": "Opérations avec note métier",
                 }
             ]
+        )
+
+    section_title("Performance des règles vs fraude référence")
+    perf_g = data.performance_globale_label()
+    perf_r = data.performance_regles()
+    kpi_strip(
+        [
+            {
+                "label": "Transactions fraude réf.",
+                "value": fmt_int(perf_g.get("nb_tx_fraude_label", 0)),
+                "hint": "Labels source dans la période",
+            },
+            {
+                "label": "Rappel approximatif",
+                "value": f"{perf_g.get('rappel_pct', 0):.1f} %",
+                "hint": "Part des tx fraude réf. ayant ≥ 1 alerte",
+            },
+        ]
+    )
+    if not perf_r.empty:
+        plot = perf_r.copy()
+        plot["precision_pct"] = (
+            100.0 * plot["alertes_sur_tx_fraude"] / plot["nb_alertes"].clip(lower=1)
+        )
+        fig_perf = apply_plotly(
+            px.bar(
+                plot,
+                x="regle",
+                y="precision_pct",
+                title="Parmi les alertes de chaque règle : part sur transaction fraude réf.",
+                labels={"regle": "Règle", "precision_pct": "Part fraude réf. (%)"},
+                text=[f"{v:.1f}%" for v in plot["precision_pct"]],
+                color_discrete_sequence=["#c2410c"],
+            )
+        )
+        fig_perf.update_traces(textposition="outside")
+        show_plotly(fig_perf)
+        st.dataframe(
+            perf_r.rename(
+                columns={
+                    "regle": "Règle",
+                    "nb_alertes": "Alertes",
+                    "txs_avec_alerte": "Op. distinctes alertées",
+                    "alertes_sur_tx_fraude": "Alertes sur tx fraude réf.",
+                    "txs_fraude_ayant_alerte": "Tx fraude réf. touchées",
+                }
+            ),
+            use_container_width=True,
+            hide_index=True,
         )
 
     section_title("Écarts à surveiller")
@@ -473,11 +550,11 @@ elif page == "Qualité & supervision":
         comparaison,
         x="signal",
         y="nombre",
-        title="Comparaison signaux : label vs moteur de règles",
+        title="Fraude référence (labels) vs opérations touchées par le moteur",
         color="signal",
         text="nombre",
         color_discrete_sequence=["#e11d48", "#0d9488"],
     )
     fig_cmp.update_traces(textposition="outside")
     fig_cmp.update_layout(showlegend=False, xaxis_title="", yaxis_title="Nombre")
-    st.plotly_chart(apply_plotly(fig_cmp), use_container_width=True)
+    show_plotly(fig_cmp)

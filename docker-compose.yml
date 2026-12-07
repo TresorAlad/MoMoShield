@@ -131,7 +131,7 @@ services:
       KAFKA_TOPIC_ALERTS: transactions.alerts
       BRONZE_DIR: /data/bronze
     volumes:
-      - bronze_data:/data/bronze
+      - ./data/bronze:/data/bronze
       - ./streaming:/app/streaming
       - ./momoshield:/app/momoshield
       - ./config:/app/config

@@ -138,3 +138,66 @@ h1 {
   padding-bottom: 0.35rem;
   border-bottom: 1px solid var(--ms-border);
 }
+
+.ms-period-banner {
+  background: #ffffff;
+  border: 1px solid var(--ms-border);
+  border-left: 4px solid var(--ms-accent);
+  border-radius: 10px;
+  padding: 0.75rem 1rem;
+  margin: 0 0 1rem;
+  font-size: 0.9rem;
+  color: var(--ms-ink);
+  line-height: 1.5;
+}
+
+.ms-period-banner code {
+  font-size: 0.82rem;
+  color: #1e40af;
+  background: #eff6ff;
+  padding: 0.1rem 0.35rem;
+  border-radius: 4px;
+}
+
+.ms-kpi-hint {
+  margin: -0.25rem 0 0.65rem;
+  padding: 0 0.85rem 0;
+  font-size: 0.78rem !important;
+  font-weight: 500;
+  color: var(--ms-muted) !important;
+  line-height: 1.35;
+}
+
+[data-testid="stCaptionContainer"] p,
+.stCaption,
+p.st-caption {
+  color: #475569 !important;
+  font-size: 0.85rem !important;
+}
+
+[data-testid="stExpander"] summary p {
+  color: var(--ms-ink) !important;
+  font-weight: 600 !important;
+}
+
+/* Plotly : forcer texte foncé dans la zone principale (thème sidebar ne doit pas déteindre) */
+.main [data-testid="stPlotlyChart"] svg text,
+.main [data-testid="stPlotlyChart"] .plotly .legendtext,
+.main [data-testid="stPlotlyChart"] .plotly .xtick text,
+.main [data-testid="stPlotlyChart"] .plotly .ytick text,
+.main [data-testid="stPlotlyChart"] .plotly .colorbar .tick text {
+  fill: var(--ms-ink) !important;
+  color: var(--ms-ink) !important;
+}
+
+.main [data-testid="stPlotlyChart"] .js-plotly-plot {
+  background: #ffffff !important;
+  border: 1px solid var(--ms-border);
+  border-radius: 10px;
+  padding: 0.35rem;
+}
+
+[data-testid="stPlotlyChart"] .plotly .gtitle text {
+  fill: var(--ms-ink) !important;
+  font-weight: 600 !important;
+}

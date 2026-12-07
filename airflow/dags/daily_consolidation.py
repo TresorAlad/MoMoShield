@@ -27,10 +27,9 @@ def daily_consolidation():
 
     @task()
     def consolidate(**context) -> dict:
-        from momoshield.batch.bronze_loader import consolidate_day
+        from momoshield.batch.bronze_loader import consolidate_for_run
 
-        ds = context["ds"]
-        return consolidate_day(ds)
+        return consolidate_for_run(context["ds"])
 
     result = consolidate()
     start >> result

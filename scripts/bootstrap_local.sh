@@ -110,9 +110,15 @@ sleep 2
 log "Consolidation bronze → Postgres…"
 PYTHONPATH="$ROOT" DATABASE_URL="$DATABASE_URL" BRONZE_DIR="$BRONZE_DIR" \
   "$ROOT/.venv/bin/python" - <<'PY'
-from momoshield.batch.bronze_loader import consolidate_day
+from datetime import date
+from momoshield.batch.bronze_loader import consolidate_days, discover_transaction_days
 import json
-print(json.dumps(consolidate_day(), indent=2, default=str))
+days = discover_transaction_days()
+today = date.today().isoformat()
+if today not in days:
+    days.append(today)
+days = sorted(set(days))
+print(json.dumps(consolidate_days(days), indent=2, default=str))
 PY
 
 if "$ROOT/.venv/bin/python" -c "import dbt" 2>/dev/null; then

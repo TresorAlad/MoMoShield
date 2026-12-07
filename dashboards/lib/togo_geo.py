@@ -85,13 +85,17 @@ def prepare_geo_enriched(
     vmax = float(geo[color_col].max() or 1)
     geo = geo.copy()
     geo["couleur_point"] = geo[color_col].apply(lambda v: _marker_fill(float(v), vmax))
-    geo["etiquette"] = geo.apply(
-        lambda r: (
-            f"{r['ville_affichee']}\n"
-            f"{_fmt_int(r['nb_transactions'])} op. · {_fmt_int(r['nb_alertes'])} alertes"
-        ),
-        axis=1,
-    )
+    def _etiquette(row: pd.Series) -> str:
+        base = f"{row['ville_affichee']}\n{_fmt_int(row['nb_transactions'])} op."
+        if color_col == "taux_alerte_pct" and "taux_alerte_pct" in row.index:
+            return f"{base}\n{float(row['taux_alerte_pct']):.1f} % alertées"
+        if color_col == "taux_fraude_ref_pct" and "taux_fraude_ref_pct" in row.index:
+            return f"{base}\n{float(row['taux_fraude_ref_pct']):.2f} % fraude réf."
+        if color_col == "nb_alertes":
+            return f"{base}\n{_fmt_int(row['nb_alertes'])} alertes"
+        return base
+
+    geo["etiquette"] = geo.apply(_etiquette, axis=1)
     return geo
 
 
@@ -118,7 +122,9 @@ def figure_carte_points(
             f"Opérations : {_fmt_int(row['nb_transactions'])}<br>"
             f"Alertes : {_fmt_int(row['nb_alertes'])}<br>"
             f"Montant : {_fmt_int(row['montant_total'])} FCFA<br>"
-            f"Fraude réf. : {_fmt_int(row['nb_fraude'])}<extra></extra>"
+            f"Fraude réf. : {_fmt_int(row['nb_fraude'])}<br>"
+            f"Taux alerte : {float(row.get('taux_alerte_pct', 0)):.1f} %<br>"
+            f"Taux fraude réf. : {float(row.get('taux_fraude_ref_pct', 0)):.2f} %<extra></extra>"
         )
         for _, row in geo.iterrows()
     ]
@@ -130,7 +136,7 @@ def figure_carte_points(
             lon=geo["lon"],
             text=geo["etiquette"],
             textposition="top center",
-            textfont=dict(size=11, color="#134e4a"),
+            textfont=dict(size=12, color="#0f172a"),
             marker=dict(
                 size=13,
                 color=geo["couleur_point"].tolist(),

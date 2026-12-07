@@ -20,6 +20,70 @@ def query(sql: str, params: dict | None = None) -> pd.DataFrame:
         return pd.read_sql(sql, conn, params=params)
 
 
+def periode_summary() -> dict:
+    row = query(
+        """
+        SELECT
+            min(event_date) AS date_debut,
+            max(event_date) AS date_fin,
+            min(event_time) AS instant_debut,
+            max(event_time) AS instant_fin,
+            count(*)::bigint AS nb_transactions,
+            (SELECT count(*)::bigint FROM staging.stg_alerts) AS nb_alertes,
+            count(DISTINCT city)::int AS nb_villes
+        FROM staging.stg_transactions
+        """
+    ).iloc[0]
+    out = row.to_dict()
+    for key in ("date_debut", "date_fin"):
+        if pd.notna(out.get(key)):
+            out[key] = str(pd.Timestamp(out[key]).date())
+    return out
+
+
+def performance_regles() -> pd.DataFrame:
+    return query(
+        """
+        SELECT
+            a.rule_id AS regle,
+            count(*)::bigint AS nb_alertes,
+            count(DISTINCT a.tx_id)::bigint AS txs_avec_alerte,
+            sum(CASE WHEN t.is_fraud_label THEN 1 ELSE 0 END)::bigint AS alertes_sur_tx_fraude,
+            count(DISTINCT CASE WHEN t.is_fraud_label THEN a.tx_id END)::bigint
+                AS txs_fraude_ayant_alerte
+        FROM staging.stg_alerts a
+        JOIN staging.stg_transactions t ON t.tx_id = a.tx_id
+        GROUP BY 1
+        ORDER BY nb_alertes DESC
+        """
+    )
+
+
+def performance_globale_label() -> dict:
+    row = query(
+        """
+        WITH fraud AS (
+            SELECT DISTINCT tx_id FROM staging.stg_transactions WHERE is_fraud_label
+        ),
+        alerted AS (
+            SELECT DISTINCT tx_id FROM staging.stg_alerts
+        )
+        SELECT
+            (SELECT count(*) FROM fraud) AS nb_tx_fraude_label,
+            (
+                SELECT count(*)
+                FROM fraud f
+                INNER JOIN alerted a ON a.tx_id = f.tx_id
+            ) AS nb_tx_fraude_avec_alerte
+        """
+    ).iloc[0]
+    out = row.to_dict()
+    n = int(out.get("nb_tx_fraude_label") or 0)
+    hit = int(out.get("nb_tx_fraude_avec_alerte") or 0)
+    out["rappel_pct"] = (100.0 * hit / n) if n else 0.0
+    return out
+
+
 def has_data() -> bool:
     try:
         n = query("SELECT count(*) AS n FROM staging.stg_transactions").iloc[0, 0]
@@ -91,7 +155,9 @@ def volume_par_heure() -> pd.DataFrame:
             date_trunc('hour', event_time) AS heure,
             count(*) AS nb_transactions,
             sum(amount_fcfa) AS montant_fcfa,
-            sum(CASE WHEN is_fraud_label THEN 1 ELSE 0 END) AS nb_fraude
+            sum(CASE WHEN is_fraud_label THEN 1 ELSE 0 END) AS nb_fraude,
+            100.0 * sum(CASE WHEN is_fraud_label THEN 1 ELSE 0 END)
+                / nullif(count(*), 0) AS taux_fraude_ref_pct
         FROM staging.stg_transactions
         GROUP BY 1
         ORDER BY 1
@@ -171,7 +237,11 @@ def carte_villes() -> pd.DataFrame:
             count(*)::int AS nb_transactions,
             coalesce(sum(t.amount_fcfa), 0)::float AS montant_total,
             sum(CASE WHEN t.is_fraud_label THEN 1 ELSE 0 END)::int AS nb_fraude,
-            count(DISTINCT a.alert_id)::int AS nb_alertes
+            count(DISTINCT a.alert_id)::int AS nb_alertes,
+            count(DISTINCT a.tx_id)::int AS txs_avec_alerte,
+            100.0 * count(DISTINCT a.tx_id) / nullif(count(*), 0) AS taux_alerte_pct,
+            100.0 * sum(CASE WHEN t.is_fraud_label THEN 1 ELSE 0 END)
+                / nullif(count(*), 0) AS taux_fraude_ref_pct
         FROM staging.stg_transactions t
         LEFT JOIN staging.stg_alerts a ON a.tx_id = t.tx_id
         GROUP BY 1
